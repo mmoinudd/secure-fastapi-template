@@ -1,4 +1,5 @@
 import os
+import logging
 from fastapi.responses import PlainTextResponse
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -14,6 +15,17 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger('app')
+logger.setLevel(logging.DEBUG)
+
+formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+ch = logging.StreamHandler()
+ch.setLevel(logging.DEBUG)
+ch.setFormatter(formatter)
+
+logger.addHandler(ch)
 
 limiter = Limiter(key_func=get_remote_address)
 app = FastAPI()
@@ -167,6 +179,7 @@ async def login_for_access_token(
 ) -> Token:
     user = authenticate_user(fake_users_db, form_data.username, form_data.password)
     if not user:
+        logger.warning("Failed login attempt for user: %s", form_data.username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
@@ -176,10 +189,21 @@ async def login_for_access_token(
     access_token = create_access_token(
         data={"sub": user.username}, expires_delta=access_token_expires
     )
+    logger.info("Successful login for user: %s", user.username)
     return Token(access_token=access_token, token_type="bearer")
 
 @app.get("/users/me")
 async def read_users_me(
     current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> User:
+    logger.info("Fetching user information for: %s", current_user.username)
     return current_user
+
+@app.get("/security")
+async def security_status():
+    return {
+        "auth" : "enabled",
+        "rate limiting" : "enabled",
+        "logging" : "enabled",
+        "CORS" : "enabled",
+        "Security Headers": "enabled"}
