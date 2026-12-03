@@ -1,5 +1,6 @@
 import os
 import logging
+from urllib import request
 from fastapi.responses import PlainTextResponse
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -86,6 +87,10 @@ class User(BaseModel):
 class UserInDB(User):
     hashed_password: str
 
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+
 password_hash = PasswordHash.recommended()
 
 DUMMY_HASH = password_hash.hash("dummypassword")
@@ -134,6 +139,18 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
+
+def create_user(data: RegisterRequest):
+    if get_user(fake_users_db, username=data.username):
+        raise ValueError("Username already registered")
+    hashed_password = get_password_hash(data.password)
+    fake_users_db[data.username] = {
+        "username": data.username,
+        "hashed_password": hashed_password,
+        "disabled": False,
+    }
+    logger.info("User registered: %s", data.username)
+    return {"username": data.username, "registered": True}
 
 
 async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
@@ -207,3 +224,12 @@ async def security_status():
         "logging" : "enabled",
         "CORS" : "enabled",
         "Security Headers": "enabled"}
+
+@app.post("/register")
+async def register_user(data: RegisterRequest):
+    try:
+        return create_user(data)
+    except ValueError as e:
+        logger.warning("Failed to register user: %s", data.username)
+        raise HTTPException(status_code=400, detail=str(e))
+    
