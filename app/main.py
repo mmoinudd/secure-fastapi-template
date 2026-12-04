@@ -16,6 +16,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+import sqlite3
 
 logger = logging.getLogger('app')
 logger.setLevel(logging.DEBUG)
@@ -27,32 +28,6 @@ ch.setLevel(logging.DEBUG)
 ch.setFormatter(formatter)
 
 logger.addHandler(ch)
-
-limiter = Limiter(key_func=get_remote_address)
-app = FastAPI()
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-
-origins = [
-    "http://127.0.0.1:3000",
-    "http://localhost",
-    "http://localhost:3000",
-]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["POST", "GET", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
-)
-
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    return response
 
 load_dotenv()
 
@@ -92,20 +67,53 @@ class RegisterRequest(BaseModel):
     password: str
 
 password_hash = PasswordHash.recommended()
-
 DUMMY_HASH = password_hash.hash("dummypassword")
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
-fake_users_db = {
-    "johndoe": {
-        "username": "johndoe",
-        "full_name": "John Doe",
-        "email": "johndoe@example.com",
-        "hashed_password": "$argon2id$v=19$m=65536,t=3,p=4$6GoZTaDX4AtIknw2IoYC8Q$cg0uf1vGZad+x/LyF9B0BNWMtIgAupoml+PT05wS+34",
-        "disabled": False,
-    }
-}
+def init_db():
+    conn = sqlite3.connect('users.db')
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            email TEXT,
+            full_name TEXT,
+            hashed_password TEXT NOT NULL,
+            disabled BOOLEAN NOT NULL DEFAULT 0
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+limiter = Limiter(key_func=get_remote_address)
+app = FastAPI()
+init_db()
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler) # type: ignore
+
+origins = [
+    "http://127.0.0.1:3000",
+    "http://localhost",
+    "http://localhost:3000",
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["POST", "GET", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
 
 def verify_password(plain_password, hashed_password):
     return password_hash.verify(plain_password, hashed_password)
@@ -115,14 +123,23 @@ def get_password_hash(password):
     return password_hash.hash(password)
 
 
-def get_user(db, username: str):
-    if username in db:
-        user_dict = db[username]
-        return UserInDB(**user_dict)
+def get_user(username: str):
+    with sqlite3.connect('users.db') as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT username, email, full_name, hashed_password, disabled FROM users WHERE username = ?", (username,))
+        row = cursor.fetchone()
+        if row:
+            return UserInDB(
+                username=row[0],
+                email=row[1],
+                full_name=row[2],
+                hashed_password=row[3],
+                disabled=bool(row[4])
+            )
+    return None
 
-
-def authenticate_user(fake_db, username: str, password: str):
-    user = get_user(fake_db, username)
+def authenticate_user(username: str, password: str):
+    user = get_user(username)
     if not user:
         verify_password(password, DUMMY_HASH)
         return False
@@ -141,14 +158,16 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
     return encoded_jwt
 
 def create_user(data: RegisterRequest):
-    if get_user(fake_users_db, username=data.username):
+    if get_user(data.username):
         raise ValueError("Username already registered")
     hashed_password = get_password_hash(data.password)
-    fake_users_db[data.username] = {
-        "username": data.username,
-        "hashed_password": hashed_password,
-        "disabled": False,
-    }
+    with sqlite3.connect('users.db') as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO users (username, hashed_password) VALUES (?, ?)",
+            (data.username, hashed_password)
+        )
+        conn.commit()
     logger.info("User registered: %s", data.username)
     return {"username": data.username, "registered": True}
 
@@ -167,7 +186,7 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
         token_data = TokenData(username=username)
     except InvalidTokenError:
         raise credentials_exception
-    user = get_user(fake_users_db, username=username)
+    user = get_user(username)
     if user is None:
         raise credentials_exception
     return user
@@ -194,7 +213,7 @@ async def login_for_access_token(
     request: Request,
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
 ) -> Token:
-    user = authenticate_user(fake_users_db, form_data.username, form_data.password)
+    user = authenticate_user(form_data.username, form_data.password)
     if not user:
         logger.warning("Failed login attempt for user: %s", form_data.username)
         raise HTTPException(
