@@ -2,7 +2,7 @@
 
 A small FastAPI baseline with OWASP-oriented controls: validation, auth, rate limiting, security headers, and structured logging.
 
-**Status:** planned. Implementation has not started. See [PROJECT.md](PROJECT.md) for the full plan and build order.
+**Status:** in progress. See [PROJECT.md](PROJECT.md) for the plan.
 
 ## What it includes
 
@@ -67,19 +67,14 @@ app/
   models.py          # Pydantic request/response models
   auth.py            # register, login, token checks
   routes.py          # public and protected endpoints
-  services.py        # business logic
   db.py              # SQLite access
-  logging_config.py  # structured logs, no secrets
+  middleware.py      # CORS and security headers
 Dockerfile
 requirements.txt
 .env.example         # placeholders only, never real secrets
 ```
 
 ## Getting started
-
-Not runnable yet. First implementation step is a bare FastAPI app with a health check.
-
-Once that lands, the local path will be:
 
 ```bash
 python -m venv .venv
@@ -88,7 +83,22 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Health check will be `GET /health`.
+Health check is `GET /health`.
+
+Copy `.env.example` to `.env` and set `SECRET_KEY`. Do not commit `.env`.
+
+## Docker
+
+The image does not contain `.env` or `users.db`. Pass the secret at run time.
+
+```bash
+docker build -t secure-fastapi .
+docker run --env-file .env -p 8000:80 secure-fastapi
+```
+
+Then open `http://127.0.0.1:8000/health`.
+
+`-p 8000:80` maps your machine's port 8000 to port 80 in the container.
 
 ## Security constraints
 
