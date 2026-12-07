@@ -112,4 +112,4 @@ Commit `.env.example` with empty placeholders only.
 
 ## License
 
-No license file yet. One will be added when the first code lands.
+[MIT](LICENSE). Copyright (c) 2026 Muntajib Moinuddin.
