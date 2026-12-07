@@ -80,12 +80,21 @@ requirements.txt
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+```
+
+Copy `.env.example` to `.env`. Generate a key and paste it in:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+`.env` should look like `SECRET_KEY=` followed by that value. Do not commit `.env`.
+
+```bash
 uvicorn app.main:app --reload
 ```
 
 Health check is `GET /health`.
-
-Copy `.env.example` to `.env` and set `SECRET_KEY`. Do not commit `.env`.
 
 ## Docker
 
